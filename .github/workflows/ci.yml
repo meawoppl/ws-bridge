@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -114,3 +115,74 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.94.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-features --locked
+
+  publish:
+    name: Publish ws-bridge
+    if: github.ref == 'refs/heads/main'
+    needs: [test, check-features, check-wasm, clippy, fmt, release-checks, msrv]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Prepare versioned release commit
+        id: version
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          version=$(python3 .github/scripts/prepare-release.py)
+          tag="v$version"
+          export GIT_AUTHOR_DATE="$(git show -s --format=%cI "$SOURCE_SHA")"
+          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+          git add Cargo.toml Cargo.lock
+          git -c commit.gpgsign=false commit -m "Release ws-bridge $version"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-list -n 1 "$tag")" = "$(git rev-parse HEAD)"
+          fi
+          printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
+      - name: Build versioned package
+        run: cargo package --all-features --locked
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          index=$(curl --fail --silent --show-error --retry 3 https://index.crates.io/ws/-b/ws-bridge)
+          published=$(jq -rs --arg v "$VERSION" '.[] | select(.vers == $v) | .cksum' <<< "$index")
+          if [ -n "$published" ]; then
+            test "$published" = "$(sha256sum "target/package/ws-bridge-$VERSION.crate" | cut -d' ' -f1)"
+            exit 0
+          fi
+          : "${CARGO_REGISTRY_TOKEN:?Configure CARGO_REGISTRY_TOKEN in repository secrets}"
+          cargo publish --all-features --locked
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SOURCE_SHA: ${{ github.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
+            git tag "$TAG"
+          fi
+          git push origin "refs/tags/$TAG"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            latest=false
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$SOURCE_SHA" ]; then
+              latest=true
+            fi
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "ws-bridge $VERSION" --latest="$latest" \
+              --notes "Published to crates.io from main commit $SOURCE_SHA."
+          fi

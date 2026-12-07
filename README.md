@@ -164,3 +164,12 @@ MIT
 Rust 1.94 or later is required. Default features are empty; server and client
 transports are opt-in. See [migration notes](docs/migration-1.0.md),
 [security guidance](SECURITY.md), and [contributor/release checks](CONTRIBUTING.md).
+
+## Releases
+
+After CI passes on a squash merge to main, GitHub Actions publishes
+`1.0.N` to crates.io, where `N` counts first-parent commits on main. The
+release tag points to a commit that updates the manifest and lockfile version.
+Its parent is the tested main commit, so publishing adds no commit to main.
+The repository's `CARGO_REGISTRY_TOKEN` secret supplies the scoped crates.io
+publishing credential. Rerun the original workflow to retry a failed release.
