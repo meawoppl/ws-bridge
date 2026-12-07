@@ -1,6 +1,6 @@
 [package]
 name = "ws-bridge"
-version = "1.0.0"
+version = "1.0.21"
 edition = "2021"
 rust-version = "1.94"
 readme = "README.md"
