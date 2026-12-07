@@ -103,9 +103,10 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
       - run: cargo package --all-features --locked
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Audit locked dependencies
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit --file Cargo.lock
 
   msrv:
     name: MSRV 1.94
